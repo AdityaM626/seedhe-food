@@ -1,0 +1,9 @@
+/node_modules/
+/.next/
+/generated/
+/next-env.d.ts
+*.tsbuildinfo
+.env*
+!.env.example
+
+/.local-mail/

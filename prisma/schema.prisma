@@ -1,0 +1,498 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  CANTEEN_ADMIN
+  SUPER_ADMIN
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  role      Role     @default(CUSTOMER)
+  name          String?
+  universityId  String?
+  passwordHash  String?
+  verifiedAt    DateTime?
+  suspendedAt   DateTime?
+  sessions      Session[]
+  challenges    AuthChallenge[]
+  auditEvents   AuditEvent[]
+  cart          Cart?
+  orders        Order[]
+  orderEvents   OrderStatusEvent[]
+  notificationEmail Boolean @default(false)
+  notifications CustomerNotification[]
+  pushSubscriptions PushSubscription[]
+  favorites Favorite[]
+  reviewReports ReviewReport[]
+  supportMessages SupportMessage[]
+  supportEvents SupportEvent[]
+  canteenId String?
+  canteen   Canteen? @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+
+  @@index([canteenId])
+}
+
+enum CanteenStatus {
+  OPEN
+  CLOSED
+  PAUSED
+}
+
+model Canteen {
+  id         String        @id @default(cuid())
+  name       String
+  slug       String        @unique
+  status     CanteenStatus @default(OPEN)
+  admins     User[]
+  categories MenuCategory[]
+  hours CanteenHour[]
+  usesWeeklyHours Boolean @default(false)
+  deactivatedAt DateTime?
+  autoAccept Boolean @default(false)
+  autoAcceptMaxItems Int @default(5)
+  autoAcceptMaxPaise Int @default(100000)
+  orderCapacity Int @default(20)
+  carts Cart[]
+  orders Order[]
+}
+
+model MenuCategory {
+  id        String     @id @default(cuid())
+  canteenId String
+  canteen   Canteen    @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+  slug      String
+  name      String
+  position  Int        @default(0)
+  items     MenuItem[]
+
+  @@unique([canteenId, slug])
+}
+
+model MenuItem {
+  id          String       @id @default(cuid())
+  categoryId  String
+  category    MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  slug        String
+  name        String
+  pricePaise  Int
+  soldOut     Boolean      @default(false)
+  archived    Boolean      @default(false)
+  cartItems   CartItem[]
+  favorites   Favorite[]
+  position    Int          @default(0)
+
+  @@unique([categoryId, slug])
+}
+
+enum AuthPurpose {
+  VERIFY
+  RESET
+}
+
+model Session {
+  tokenHash String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
+}
+
+model AuthChallenge {
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   AuthPurpose
+  tokenHash String      @unique
+  issuedAt  DateTime    @default(now())
+  expiresAt DateTime
+
+  @@id([userId, purpose])
+}
+
+model AuthLimit {
+  key       String   @id
+  hits      Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model CanteenHour {
+  canteenId   String
+  canteen     Canteen @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+  weekday     Int
+  opensMinute Int
+  closesMinute Int
+
+  @@id([canteenId, weekday])
+}
+
+model AuditEvent {
+  id        String   @id @default(cuid())
+  actorId   String
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action    String
+  targetId  String
+  changes   Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([createdAt])
+}
+
+enum OrderStatus {
+  AWAITING_PAYMENT
+  EXPIRED
+  PENDING_APPROVAL
+  CONFIRMED
+  PREPARING
+  READY
+  COLLECTED
+  UNCOLLECTED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+}
+
+enum OrderPaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+}
+
+model Cart {
+  id          String    @id @default(cuid())
+  customerId  String    @unique
+  customer    User      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  canteenId   String
+  canteen     Canteen   @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+  revision    Int       @default(0)
+  quoteKey    String?
+  quoteHash   String?
+  quotedAt    DateTime? @db.Timestamptz(3)
+  items       CartItem[]
+}
+
+model CartItem {
+  cartId      String
+  cart        Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  menuItemId  String
+  menuItem    MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  quantity    Int
+
+  @@id([cartId, menuItemId])
+}
+
+model Order {
+  id              String             @id @default(cuid())
+  reference       String             @unique
+  customerId      String
+  customer        User               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  canteenId       String
+  canteen         Canteen            @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+  checkoutKey     String
+  quoteHash       String
+  status          OrderStatus
+  paymentMethod   PaymentMethod      @default(CASH)
+  paymentStatus   OrderPaymentStatus @default(UNPAID)
+  totalPaise      Int
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  items           OrderItem[]
+  events          OrderStatusEvent[]
+  paidAt          DateTime?          @db.Timestamptz(3)
+  pickup          PickupCredential?
+  paymentAttempt  PaymentAttempt?
+  captures        PaymentCapture[]
+  notifications   CustomerNotification[]
+  review          Review?
+  supportTickets  SupportTicket[]
+
+  @@unique([customerId, checkoutKey])
+  @@index([customerId, createdAt])
+  @@index([canteenId, status, createdAt])
+  @@index([createdAt, canteenId])
+  @@index([paymentMethod, paymentStatus, paidAt])
+}
+
+model OrderItem {
+  id             String @id @default(cuid())
+  orderId        String
+  order          Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  menuItemId     String
+  name           String
+  unitPricePaise Int
+  quantity       Int
+  reviewRatings  ReviewItemRating[]
+
+  @@index([orderId])
+}
+
+model OrderStatusEvent {
+  id        String      @id @default(cuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actorId   String?
+  actor     User?       @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  status    OrderStatus
+  reason    String?
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+}
+
+model PickupCredential {
+  orderId      String    @id
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  codeHash     String
+  codeCipher   String
+  attempts     Int       @default(0)
+  issuedAt     DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt    DateTime  @db.Timestamptz(3)
+  consumedAt   DateTime? @db.Timestamptz(3)
+}
+
+enum PaymentProvider {
+  SIMULATOR
+  RAZORPAY_TEST
+}
+
+enum RefundStatus {
+  QUEUED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+model PaymentAttempt {
+  id              String          @id
+  orderId         String          @unique
+  order           Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  provider        PaymentProvider
+  providerOrderId String?         @unique
+  expiresAt       DateTime        @db.Timestamptz(3)
+  lastFailureAt   DateTime?       @db.Timestamptz(3)
+  nextAt          DateTime        @default(now()) @db.Timestamptz(3)
+  claimUntil      DateTime?       @db.Timestamptz(3)
+  tries           Int             @default(0)
+
+  @@index([nextAt])
+}
+
+model PaymentCapture {
+  id                    String           @id
+  orderId               String
+  order                 Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  provider              PaymentProvider
+  providerPaymentId     String           @unique
+  amountPaise           Int
+  settlement            Boolean          @default(false)
+  simulateRefundFailure Boolean          @default(false)
+  capturedAt            DateTime         @default(now()) @db.Timestamptz(3)
+  refund                Refund?
+
+  @@index([orderId])
+  @@index([capturedAt])
+}
+
+model Refund {
+  id               String         @id
+  captureId        String         @unique
+  capture          PaymentCapture @relation(fields: [captureId], references: [id], onDelete: Restrict)
+  amountPaise      Int
+  reason           String
+  status           RefundStatus   @default(QUEUED)
+  providerRefundId String?        @unique
+  attempts         Int            @default(0)
+  dueAt            DateTime       @default(now()) @db.Timestamptz(3)
+  claimToken       String?
+  claimUntil       DateTime?      @db.Timestamptz(3)
+  reviewedAt       DateTime?      @db.Timestamptz(3)
+  completedAt      DateTime?      @db.Timestamptz(3)
+
+  @@index([status, dueAt])
+  @@index([status, completedAt])
+}
+
+model PaymentEvent {
+  id         String   @id
+  eventType  String
+  receivedAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+enum DeliveryChannel {
+  EMAIL
+  PUSH
+}
+
+enum DeliveryStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model CustomerNotification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  eventKey  String   @unique
+  title     String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  readAt    DateTime? @db.Timestamptz(3)
+  deliveries NotificationDelivery[]
+
+  @@index([userId, createdAt])
+}
+
+model NotificationDelivery {
+  id             String               @id @default(cuid())
+  notificationId String
+  notification   CustomerNotification @relation(fields: [notificationId], references: [id], onDelete: Restrict)
+  channel        DeliveryChannel
+  destinationKey String
+  status         DeliveryStatus       @default(QUEUED)
+  attempts       Int                  @default(0)
+  dueAt          DateTime             @default(now()) @db.Timestamptz(3)
+  claimToken     String?
+  claimUntil     DateTime?            @db.Timestamptz(3)
+  sentAt         DateTime?            @db.Timestamptz(3)
+
+  @@unique([notificationId, channel, destinationKey])
+  @@index([status, dueAt])
+}
+
+model PushSubscription {
+  id        String @id @default(cuid())
+  userId    String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId])
+}
+
+model Favorite {
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([userId, menuItemId])
+}
+
+model Review {
+  id        String   @id
+  orderId   String   @unique
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  rating    Int
+  body      String
+  anonymous Boolean  @default(false)
+  reply     String?
+  hiddenAt  DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  items     ReviewItemRating[]
+  reports   ReviewReport[]
+
+  @@index([createdAt])
+}
+
+model ReviewItemRating {
+  reviewId    String
+  review      Review    @relation(fields: [reviewId], references: [id], onDelete: Restrict)
+  orderItemId String
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  rating      Int
+
+  @@id([reviewId, orderItemId])
+}
+
+model ReviewReport {
+  reviewId   String
+  review     Review   @relation(fields: [reviewId], references: [id], onDelete: Restrict)
+  reporterId String
+  reporter   User     @relation(fields: [reporterId], references: [id], onDelete: Restrict)
+  reason     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([reviewId, reporterId])
+}
+
+enum SupportKind {
+  ISSUE
+  REFUND_REQUEST
+}
+
+enum SupportStatus {
+  OPEN
+  ESCALATED
+  CLOSED
+}
+
+model SupportTicket {
+  id          String        @id
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  title       String
+  kind        SupportKind
+  status      SupportStatus @default(OPEN)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  escalateAt  DateTime      @db.Timestamptz(3)
+  closedAt    DateTime?     @db.Timestamptz(3)
+  messages    SupportMessage[]
+  events      SupportEvent[]
+
+  @@index([orderId, createdAt])
+  @@index([status, escalateAt])
+}
+
+model SupportMessage {
+  id        String        @id
+  ticketId  String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  authorId  String
+  author    User          @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorRole Role
+  body      String
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  evidence  SupportEvidence?
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportEvidence {
+  id        String         @id
+  messageId String         @unique
+  message   SupportMessage @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  name      String
+  mediaType String
+  bytes     Bytes
+}
+
+model SupportEvent {
+  id        String        @id
+  ticketId  String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Restrict)
+  actorId   String?
+  actor     User?         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  status    SupportStatus
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([ticketId, createdAt])
+}
