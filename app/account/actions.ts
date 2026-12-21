@@ -3,13 +3,13 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
-  completeChallenge,
+  completePasswordReset,
   createSession,
   isPasswordValid,
   isUniversityEmail,
   normalizeEmail,
   registerCustomer,
-  requestChallenge,
+  requestPasswordReset,
   revokeSession,
   sessionCookie,
   sessionSeconds,
@@ -24,33 +24,24 @@ export async function register(data: FormData) {
   const email = normalizeEmail(field(data, "email"));
   const name = field(data, "name").trim();
   const universityId = field(data, "universityId").trim();
-  if (!isUniversityEmail(email) || !name || name.length > 100 || !universityId || universityId.length > 64) {
+  const password = field(data, "password");
+  if (!isUniversityEmail(email) || !name || name.length > 100 || !universityId || universityId.length > 64 || !isPasswordValid(password)) {
     redirect("/account/register?status=invalid");
   }
-  await registerCustomer(email, name, universityId);
-  redirect("/account/verify?status=sent");
-}
-
-export async function resendVerification(data: FormData) {
-  const email = normalizeEmail(field(data, "email"));
-  if (isUniversityEmail(email)) await requestChallenge(email, "VERIFY");
-  redirect("/account/verify?status=sent");
+  if (!await registerCustomer(email, name, universityId, password)) {
+    redirect("/account/register?status=unavailable");
+  }
+  redirect("/account/sign-in?status=registered");
 }
 
 export async function forgotPassword(data: FormData) {
   const email = normalizeEmail(field(data, "email"));
-  if (email.length <= 254 && email.includes("@")) await requestChallenge(email, "RESET");
+  if (email.length <= 254 && email.includes("@")) await requestPasswordReset(email);
   redirect("/account/reset?status=sent");
 }
 
-export async function verify(data: FormData) {
-  const success = await completeChallenge(field(data, "token").trim(), field(data, "password"), "VERIFY");
-  if (!success) redirect("/account/verify?status=invalid");
-  redirect("/account/sign-in?status=verified");
-}
-
 export async function resetPassword(data: FormData) {
-  const success = await completeChallenge(field(data, "token").trim(), field(data, "password"), "RESET");
+  const success = await completePasswordReset(field(data, "token").trim(), field(data, "password"));
   if (!success) redirect("/account/reset?status=invalid");
   redirect("/account/sign-in?status=reset");
 }

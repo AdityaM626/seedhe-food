@@ -204,13 +204,9 @@ export async function releaseBrowser({ origin, temp, mailbox, disconnect, reconn
     const customerEmail = "release-customer@seedhefood.test";
     const password = randomBytes(16).toString("hex");
     await goto("/account/register");
-    await fill({ name: "Local Release Customer", email: customerEmail, universityId: "RELEASE-TEST" });
-    await click("Send verification code");
-    await text("Verify your account");
-    const verification = await readMail(customerEmail, "Verify your SeedheFood account");
-    await fill({ token: verification, password });
-    await click("Verify and set password");
-    await text("Email verified");
+    await fill({ name: "Local Release Customer", email: customerEmail, universityId: "RELEASE-TEST", password });
+    await click("Create account");
+    await text("Account created. You can now sign in.");
     await logIn(customerEmail, password);
     await text("Your account");
     const customer = await signedIn();

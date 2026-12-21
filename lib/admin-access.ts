@@ -28,7 +28,7 @@ export async function withRole<T>(
       FROM ${tx(schema)}."Session" AS s
       JOIN ${tx(schema)}."User" AS u ON s."userId" = u."id"
       WHERE s."tokenHash" = ${hashToken(value)} AND s."expiresAt" > now()
-        AND u."verifiedAt" IS NOT NULL AND u."suspendedAt" IS NULL
+        AND (u."role" = 'CUSTOMER' OR u."verifiedAt" IS NOT NULL) AND u."suspendedAt" IS NULL
         AND u."role" = ${role}
       ${readOnly ? tx`` : tx`FOR UPDATE OF u`}
     `;

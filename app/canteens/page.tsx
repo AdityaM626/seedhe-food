@@ -1,3 +1,4 @@
+import { WaitTime } from "@/components/wait-time";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { canteenStatusLabel, listCanteens } from "@/lib/canteens";
@@ -29,6 +30,7 @@ export default async function CanteensPage() {
               >
                 <span className="sf-status" data-status={canteen.status}>{canteenStatusLabel[canteen.status]}</span>
                 <h2 className="text-2xl font-bold tracking-tight">{canteen.name}</h2>
+                {canteen.status === "OPEN" && <WaitTime slug={canteen.slug} initial={canteen.minutes} />}
                 <span className="mt-auto flex items-center gap-2 font-semibold text-primary">
                   View menu <span aria-hidden="true">→</span>
                 </span>

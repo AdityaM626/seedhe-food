@@ -1,10 +1,18 @@
+import { sendGmailAuthEmail } from "@/lib/gmail-auth-mail";
 import { writeLocalMessage } from "@/lib/local-mail";
-import { hashToken } from "@/lib/auth-crypto";
+import { randomUUID } from "node:crypto";
 
-export async function sendAuthCode(email: string, purpose: "VERIFY" | "RESET", code: string) {
-  const subject = purpose === "VERIFY" ? "Verify your SeedheFood account" : "Reset your SeedheFood password";
+export async function sendPasswordReset(email: string, code: string) {
+  const subject = "Reset your SeedheFood password";
   if (process.env.AUTH_LOCAL_MAIL === "1") {
     await writeLocalMessage(email, subject, code);
+    return;
+  }
+
+  const body = `Use this code to reset your password in SeedheFood. It expires in 15 minutes.\n\n${code}\n\nIf you did not request this code, you can ignore this message.`;
+
+  if (process.env.AUTH_EMAIL_MODE === "gmail") {
+    await sendGmailAuthEmail(email, subject, body);
     return;
   }
 
@@ -14,17 +22,16 @@ export async function sendAuthCode(email: string, purpose: "VERIFY" | "RESET", c
     throw new Error("Authentication email delivery is not configured.");
   }
 
-  const action = purpose === "VERIFY" ? "verify your account" : "reset your password";
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: "Bearer " + key,
       "Content-Type": "application/json",
-      "Idempotency-Key": "seedhefood-auth/" + hashToken(code),
+      "Idempotency-Key": "seedhefood-auth/" + randomUUID(),
     },
     body: JSON.stringify({
       from, to: [email], subject,
-      text: `Use this code to ${action} in SeedheFood. It expires in 15 minutes.\n\n${code}\n\nIf you did not request this code, you can ignore this message.`,
+      text: body,
     }),
     redirect: "error",
     signal: AbortSignal.timeout(8000),

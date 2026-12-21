@@ -37,7 +37,7 @@ export async function placeOrder(form: FormData) {
   const key = formText(form, "quoteKey");
   if (!/^[a-f0-9-]{36}$/.test(key)) redirect("/cart?status=stale");
   const method = formText(form, "method") === "online" ? "ONLINE" : "CASH";
-  const result = await submitOrder(key, method, activeProvider());
+  const result = await submitOrder(key, method, activeProvider(), formText(form, "slot"));
   if ("reference" in result) redirect("/orders/" + result.reference);
   redirect("/cart?status=" + result.error);
 }

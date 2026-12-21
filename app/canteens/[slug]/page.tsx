@@ -1,3 +1,5 @@
+import { WaitTime } from "@/components/wait-time";
+import { budgetLimit, menuPicks } from "@/lib/menu-picks";
 import Link from "next/link";
 import { PendingButton } from "@/components/pending-button";
 import { setFavorite } from "@/app/favorites/actions";
@@ -19,27 +21,40 @@ export default async function CanteenMenu({ params, searchParams }: PageProps<"/
 
   const { canteen, categories } = result;
   const account = await currentAccount();
-  const favorites = new Set(account?.role === "CUSTOMER" ? await withCustomer(async ({ tx, schema, actorId }) => {
+  const { favorites, history } = account?.role === "CUSTOMER" ? await withCustomer(async ({ tx, schema, actorId }) => {
     const rows = await tx<{ menuItemId: string }[]>`
       SELECT f."menuItemId" FROM ${tx(schema)}."Favorite" AS f
       JOIN ${tx(schema)}."MenuItem" AS i ON i."id" = f."menuItemId"
       JOIN ${tx(schema)}."MenuCategory" AS c ON c."id" = i."categoryId"
       WHERE f."userId" = ${actorId} AND c."canteenId" = ${canteen.id}
     `;
-    return rows.map(({ menuItemId }) => menuItemId);
-  }) : []);
+    const orders = await tx<{ menuItemId: string; count: number }[]>`
+      SELECT i."menuItemId", count(*)::int AS count
+      FROM ${tx(schema)}."Order" o JOIN ${tx(schema)}."OrderItem" i ON i."orderId" = o."id"
+      WHERE o."customerId" = ${actorId} AND o."canteenId" = ${canteen.id} AND o."status" = 'COLLECTED'
+      GROUP BY i."menuItemId"
+    `;
+    return {
+      favorites: new Set(rows.map(row => row.menuItemId)),
+      history: new Map(orders.map(row => [row.menuItemId, row.count])),
+    };
+  }) : { favorites: new Set<string>(), history: new Map<string, number>() };
   const favorite = setFavorite.bind(null, canteen.slug);
   const filters = await searchParams;
   const query = typeof filters.q === "string" ? filters.q.trim().slice(0, 100) : "";
   const category = categories.find(({ slug }) => slug === filters.category)?.slug ?? "";
+  const budget = budgetLimit(filters.budget);
   const search = query.toLocaleLowerCase("en-IN");
   const matches = categories
     .filter(({ slug }) => !category || slug === category)
     .map((group) => ({
       ...group,
-      items: group.items.filter(({ name }) => name.toLocaleLowerCase("en-IN").includes(search)),
+      items: group.items.filter(({ name, pricePaise, soldOut }) => (!budget || (!soldOut && pricePaise <= budget)) && name.toLocaleLowerCase("en-IN").includes(search)),
     }))
     .filter(({ items }) => items.length > 0);
+
+  const visible = matches.flatMap(group => group.items);
+  const picks = menuPicks(visible, favorites, history);
 
   return (
     <main id="main-content" tabIndex={-1} className="sf-page">
@@ -48,6 +63,7 @@ export default async function CanteenMenu({ params, searchParams }: PageProps<"/
         <div>
           <p className="sf-status" data-status={canteen.status}>{canteenStatusLabel[canteen.status]}</p>
           <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">{canteen.name} menu</h1>
+          {canteen.status === "OPEN" && <WaitTime slug={canteen.slug} initial={canteen.minutes} />}
         </div>
         {account?.role === "CUSTOMER" && (
           <Link href="/cart" className="sf-primary">Your cart <span className="sf-arrow" aria-hidden="true">→</span></Link>
@@ -60,7 +76,7 @@ export default async function CanteenMenu({ params, searchParams }: PageProps<"/
         {account?.role === "CUSTOMER" && <Link className="sf-back" href="/favorites">Favourites</Link>}
       </nav>
       {categories.length > 0 && (
-        <form className="mt-4 grid items-end gap-4 rounded-2xl border border-border bg-card/50 p-4 sm:p-5 lg:grid-cols-[2fr_1fr_auto]">
+        <form className="mt-4 grid items-end gap-4 rounded-2xl border border-border bg-card/50 p-4 sm:p-5 lg:grid-cols-[2fr_1fr_1fr_auto]">
           <label className="grid gap-2">
             Search menu
             <input
@@ -79,11 +95,34 @@ export default async function CanteenMenu({ params, searchParams }: PageProps<"/
               {categories.map(({ slug, name }) => <option key={slug} value={slug}>{name}</option>)}
             </select>
           </label>
+          <label className="grid gap-2">
+            Budget per item
+            <select name="budget" defaultValue={budget ? budget / 100 : ""} className="min-h-11 rounded-lg border border-border bg-card px-3">
+              <option value="">Any price</option>
+              {[50, 100, 150].map(limit => <option key={limit} value={limit}>Up to ₹{limit}</option>)}
+            </select>
+          </label>
           <button type="submit" className="sf-secondary">
             Apply filters
           </button>
-          {(query || category) && <Link href={`/canteens/${slug}`} className="w-fit text-sm font-semibold text-primary lg:col-span-full">Clear filters</Link>}
+          {(query || category || budget) && <Link href={`/canteens/${slug}`} className="w-fit text-sm font-semibold text-primary lg:col-span-full">Clear filters</Link>}
         </form>
+      )}
+      {picks.length > 0 && (
+        <section className="mt-6 rounded-2xl border border-primary/20 bg-primary/5 p-5">
+          <h2 className="text-xl font-semibold">Picked for you</h2>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {picks.map(id => {
+              const item = visible.find(dish => dish.id === id)!;
+              return (
+                <a key={id} href={`#dish-${id}`} className="rounded-xl border bg-card px-4 py-3 hover:border-primary">
+                  <strong>{item.name} · {price.format(item.pricePaise / 100)}</strong>
+                  <span className="block text-sm text-muted-foreground">{favorites.has(id) ? "Your favourite" : "Ordered before"}</span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
       )}
       {matches.length > 1 && (
         <nav aria-label="Jump to category" className="mt-5 flex flex-wrap gap-2">
@@ -102,7 +141,7 @@ export default async function CanteenMenu({ params, searchParams }: PageProps<"/
           <h2 id={`category-${slug}`} className="scroll-mt-5 text-2xl font-semibold">{name}</h2>
           <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} id={`dish-${item.id}`} className="scroll-mt-6 target:ring-2 target:ring-primary rounded-xl">
                 <Card className="flex h-full flex-col p-5">
                   <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <h3 className="text-lg font-semibold">{item.name}</h3>

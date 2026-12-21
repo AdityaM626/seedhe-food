@@ -8,6 +8,7 @@ import { formatPaise } from "@/lib/order-display";
 import { changeCartContents, placeOrder } from "./actions";
 
 const messages: Record<string, string> = {
+  slot: "That pickup time is no longer available. Choose another time.",
   added: "Item added to cart.",
   stale: "Your cart or prices changed, or the quote expired. Review the current total before ordering.",
   unavailable: "An item is unavailable. Check your cart before ordering.",
@@ -21,7 +22,7 @@ const messages: Record<string, string> = {
 export default async function CartPage({ searchParams }: PageProps<"/cart">) {
   const { replace, status, skipped } = await searchParams;
   const replacementId = typeof replace === "string" ? replace : "";
-  const { cart, items, replacement, totalPaise, canCheckout, quoteKey } = await cartView(replacementId);
+  const { cart, slots, items, replacement, totalPaise, canCheckout, quoteKey } = await cartView(replacementId);
   const message = typeof status === "string" && Object.hasOwn(messages, status) ? messages[status] : null;
   const skippedItems = typeof skipped === "string" && /^\d{1,2}$/.test(skipped) ? Number(skipped) : 0;
   const online = activeProvider();
@@ -83,6 +84,16 @@ export default async function CartPage({ searchParams }: PageProps<"/cart">) {
             <p className="text-muted-foreground">Cash at pickup{online && " or online test payment"}</p>
             {!canCheckout ? <p>Checkout is unavailable for this cart.</p> : quoteKey ? (
               <form action={placeOrder} className="flex flex-wrap gap-3">
+                <label className="grid w-full gap-2 font-medium">
+                  Pickup today · IST
+                  <select name="slot" className="min-h-11 rounded-lg border bg-card px-3">
+                    <option value="">As soon as possible</option>
+                    {slots.map(slot => <option key={slot} value={slot}>
+                      {new Date(slot).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", timeStyle: "short" })}
+                    </option>)}
+                  </select>
+                </label>
+                <p className="text-sm text-muted-foreground">{slots.length ? "Pickup times are estimates. Wait for the ready alert." : "No later slots available today."}</p>
                 <input type="hidden" name="quoteKey" value={quoteKey} />
                 <PendingButton className="sf-primary disabled:opacity-75" name="method" value="cash" pendingLabel="Placing order…">Place cash order</PendingButton>
                 {online && <PendingButton className="sf-secondary disabled:opacity-75" name="method" value="online" pendingLabel="Preparing checkout…">Choose online test payment</PendingButton>}

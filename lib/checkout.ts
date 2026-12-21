@@ -4,7 +4,7 @@ import type { CanteenStatus, OrderStatus, PaymentMethod, PaymentProvider } from 
 import { withRole, type AdminDatabase } from "@/lib/admin-access";
 import { hashToken } from "@/lib/auth-crypto";
 import { refundSettlement } from "@/lib/refund-queue";
-import { effectiveStatus } from "@/lib/canteens";
+import { effectiveStatus, pickupSlots } from "@/lib/canteens";
 
 const maxPerItem = 10;
 const maxCartItems = 30;
@@ -105,6 +105,7 @@ export async function cartView(replacementId: string) {
     const canteen = cart ? await checkoutCanteen(database, cart.canteenId) : null;
     return {
       cart,
+      slots: cart && hasFreshQuote(cart, items) ? await pickupSlots(database, cart.canteenId) : [],
       items,
       replacement: replacement?.available && replacement.canteenId !== cart?.canteenId && items.length ? replacement : null,
       totalPaise: totals(items).paise,
@@ -204,7 +205,7 @@ export async function recordOrderEvent(
   `;
 }
 
-export async function submitOrder(key: string, method: PaymentMethod, provider: PaymentProvider | null) {
+export async function submitOrder(key: string, method: PaymentMethod, provider: PaymentProvider | null, slot = "") {
   return withCustomer(async (database) => {
     const { tx, schema, actorId } = database;
     const [existing] = await tx<{ reference: string; paymentMethod: PaymentMethod }[]>`
@@ -229,15 +230,16 @@ export async function submitOrder(key: string, method: PaymentMethod, provider: 
     `;
     if (queue.count >= canteen.orderCapacity) return { error: "capacity" };
 
+    if (slot && !(await pickupSlots(database, cart.canteenId)).includes(slot)) return { error: "slot" };
     const total = totals(items);
     const orderId = randomUUID();
     const reference = randomBytes(8).toString("hex").toUpperCase();
     const autoAccept = canteen.autoAccept && total.quantity <= canteen.autoAcceptMaxItems && total.paise <= canteen.autoAcceptMaxPaise;
     const status = method === "ONLINE" ? "AWAITING_PAYMENT" : autoAccept ? "CONFIRMED" : "PENDING_APPROVAL";
     await tx`
-      INSERT INTO ${tx(schema)}."Order" ("id", "reference", "customerId", "canteenId", "checkoutKey", "quoteHash", "status", "totalPaise", "paymentMethod", "paymentStatus")
+      INSERT INTO ${tx(schema)}."Order" ("id", "reference", "customerId", "canteenId", "checkoutKey", "quoteHash", "status", "totalPaise", "paymentMethod", "paymentStatus", "pickupAt")
       VALUES (${orderId}, ${reference}, ${actorId}, ${cart.canteenId}, ${key}, ${fingerprint(cart, items)}, ${status}, ${total.paise},
-        ${method}, ${method === "ONLINE" ? "PENDING" : "UNPAID"})
+        ${method}, ${method === "ONLINE" ? "PENDING" : "UNPAID"}, ${slot || null})
     `;
     const snapshots = items.map((item) => ({
       id: randomUUID(), orderId, menuItemId: item.id, name: item.name,

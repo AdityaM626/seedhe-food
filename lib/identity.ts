@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { Role } from "@/generated/prisma/enums";
 import { getDatabase } from "@/lib/database";
 import { hashPassword, hashToken, newToken, normalizeEmail, passwordMatches } from "@/lib/auth-crypto";
-import { sendAuthCode } from "@/lib/auth-mail";
+import { sendPasswordReset } from "@/lib/auth-mail";
 
-type Purpose = "VERIFY" | "RESET";
 export const sessionCookie = "seedhefood_session";
 export const sessionSeconds = 60 * 60 * 24 * 7;
 
 export function isUniversityEmail(email: string) {
   const domains = (process.env.AUTH_EMAIL_DOMAINS ?? "").toLowerCase().split(",").map((domain) => domain.trim());
-  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && domains.includes(email.split("@")[1]);
+  if (email.length > 254 || !/^[^\s@]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email)) return false;
+  const domain = email.split("@")[1];
+  return domains.includes(domain) || domains.some((entry) => entry.startsWith("*.") && domain.endsWith(entry.slice(1)));
 }
 
 export function isPasswordValid(password: string) {
@@ -32,13 +33,13 @@ async function takeAttempt(action: string, email: string, limit: number) {
   return Boolean(result);
 }
 
-async function issueChallenge(userId: string, email: string, purpose: Purpose) {
+async function issueChallenge(userId: string, email: string) {
   const { sql, schema } = getDatabase();
   const token = newToken();
   const tokenHash = hashToken(token);
   const [created] = await sql`
     INSERT INTO ${sql(schema)}."AuthChallenge" AS previous ("userId", "purpose", "tokenHash", "expiresAt")
-    VALUES (${userId}, ${purpose}, ${tokenHash}, now() + interval '15 minutes')
+    VALUES (${userId}, 'RESET', ${tokenHash}, now() + interval '15 minutes')
     ON CONFLICT ("userId", "purpose") DO UPDATE SET
       "tokenHash" = excluded."tokenHash", "issuedAt" = now(), "expiresAt" = excluded."expiresAt"
     WHERE previous."issuedAt" <= now() - interval '60 seconds'
@@ -46,47 +47,47 @@ async function issueChallenge(userId: string, email: string, purpose: Purpose) {
   `;
   if (!created) return;
   try {
-    await sendAuthCode(email, purpose, token);
+    await sendPasswordReset(email, token);
   } catch (error) {
     await sql`DELETE FROM ${sql(schema)}."AuthChallenge" WHERE "tokenHash" = ${tokenHash}`;
     throw error;
   }
 }
 
-export async function registerCustomer(email: string, name: string, universityId: string) {
-  if (!await takeAttempt("verify", email, 5)) return;
+export async function registerCustomer(email: string, name: string, universityId: string, password: string) {
+  if (!await takeAttempt("register", email, 5)) return false;
   const { sql, schema } = getDatabase();
-  await sql`
-    INSERT INTO ${sql(schema)}."User" ("id", "email", "name", "universityId")
-    VALUES (${randomUUID()}, ${email}, ${name}, ${universityId})
-    ON CONFLICT DO NOTHING
+  const passwordHash = await hashPassword(password);
+  const [customer] = await sql`
+    INSERT INTO ${sql(schema)}."User" AS existing ("id", "email", "name", "universityId", "passwordHash")
+    VALUES (${randomUUID()}, ${email}, ${name}, ${universityId}, ${passwordHash})
+    ON CONFLICT (lower(btrim("email"))) DO UPDATE SET
+      "name" = excluded."name", "universityId" = excluded."universityId", "passwordHash" = excluded."passwordHash"
+    WHERE existing."role" = 'CUSTOMER' AND existing."verifiedAt" IS NULL
+      AND existing."passwordHash" IS NULL AND existing."suspendedAt" IS NULL
+    RETURNING "id"
   `;
-  await sendExistingChallenge(email, "VERIFY");
+  return Boolean(customer);
 }
 
-async function sendExistingChallenge(email: string, purpose: Purpose) {
+export async function requestPasswordReset(email: string) {
+  if (!await takeAttempt("reset", email, 5)) return;
   const { sql, schema } = getDatabase();
-  const [user] = await sql<{ id: string; verifiedAt: Date | null; role: Role }[]>`
-    SELECT "id", "verifiedAt", "role" FROM ${sql(schema)}."User"
+  const [user] = await sql<{ id: string }[]>`
+    SELECT "id" FROM ${sql(schema)}."User"
     WHERE lower(btrim("email")) = ${email} AND "suspendedAt" IS NULL
+      AND "passwordHash" IS NOT NULL AND ("role" = 'CUSTOMER' OR "verifiedAt" IS NOT NULL)
   `;
-  if (!user) return;
-  if (purpose === "VERIFY" && (user.verifiedAt || user.role !== "CUSTOMER")) return;
-  if (purpose === "RESET" && !user.verifiedAt) return;
-  await issueChallenge(user.id, email, purpose);
+  if (user) await issueChallenge(user.id, email);
 }
 
-export async function requestChallenge(email: string, purpose: Purpose) {
-  if (await takeAttempt(purpose.toLowerCase(), email, 5)) await sendExistingChallenge(email, purpose);
-}
-
-export async function completeChallenge(token: string, password: string, purpose: Purpose) {
-  if (!/^[a-f0-9]{64}$/.test(token) || !isPasswordValid(password)) return false;
+export async function completePasswordReset(token: string, password: string) {
+  if (!isPasswordValid(password) || !/^[a-f0-9]{64}$/.test(token)) return false;
   const { sql, schema } = getDatabase();
   const tokenHash = hashToken(token);
   const [active] = await sql`
     SELECT 1 FROM ${sql(schema)}."AuthChallenge"
-    WHERE "tokenHash" = ${tokenHash} AND "purpose" = ${purpose} AND "expiresAt" > now()
+    WHERE "tokenHash" = ${tokenHash} AND "purpose" = 'RESET' AND "expiresAt" > now()
   `;
   if (!active) return false;
 
@@ -94,7 +95,7 @@ export async function completeChallenge(token: string, password: string, purpose
   return sql.begin(async (transaction) => {
     const [challenge] = await transaction<{ userId: string }[]>`
       DELETE FROM ${transaction(schema)}."AuthChallenge"
-      WHERE "tokenHash" = ${tokenHash} AND "purpose" = ${purpose} AND "expiresAt" > now()
+      WHERE "tokenHash" = ${tokenHash} AND "purpose" = 'RESET' AND "expiresAt" > now()
       RETURNING "userId"
     `;
     if (!challenge) return false;
@@ -115,7 +116,8 @@ export async function createSession(email: string, password: string) {
   const { sql, schema } = getDatabase();
   const [user] = await sql<{ id: string; passwordHash: string | null }[]>`
     SELECT "id", "passwordHash" FROM ${sql(schema)}."User"
-    WHERE lower(btrim("email")) = ${email} AND "suspendedAt" IS NULL AND "verifiedAt" IS NOT NULL
+    WHERE lower(btrim("email")) = ${email} AND "suspendedAt" IS NULL
+      AND ("role" = 'CUSTOMER' OR "verifiedAt" IS NOT NULL)
   `;
   if (!await passwordMatches(password, user?.passwordHash ?? null) || !user) return null;
   const token = newToken();
@@ -152,7 +154,7 @@ export async function findSession(token: string) {
     JOIN ${sql(schema)}."User" AS u ON u."id" = s."userId"
     LEFT JOIN ${sql(schema)}."Canteen" AS c ON c."id" = u."canteenId"
     WHERE s."tokenHash" = ${hashToken(token)} AND s."expiresAt" > now()
-      AND u."verifiedAt" IS NOT NULL AND u."suspendedAt" IS NULL
+      AND (u."role" = 'CUSTOMER' OR u."verifiedAt" IS NOT NULL) AND u."suspendedAt" IS NULL
   `;
   return account ?? null;
 }

@@ -13,7 +13,7 @@ import { formatOrderTime, formatPaise, orderStatusLabel, refundStatusLabel } fro
 import { openGatewayCheckout, simulatePayment, verifyRazorpayPayment } from "./payments";
 import { requestCancellation } from "./actions";
 
-type OrderDetail = { id: string; canteen: string; totalPaise: number; status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: OrderPaymentStatus; paidAt: Date | null };
+type OrderDetail = { pickupAt: Date | null; id: string; canteen: string; totalPaise: number; status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: OrderPaymentStatus; paidAt: Date | null };
 type Snapshot = { id: string; name: string; quantity: number; unitPricePaise: number };
 type Event = { id: string; status: OrderStatus; createdAt: Date; reason: string | null };
 
@@ -23,7 +23,7 @@ export default async function OrderPage({ params, searchParams }: PageProps<"/or
   const { order, items, events, version, pickup, attempt, refunds } = await withCustomer(async (database) => {
     const { tx, schema, actorId } = database;
     const [order] = await tx<OrderDetail[]>`
-      SELECT o."id", o."status", o."totalPaise", o."paymentMethod", o."paymentStatus", o."paidAt", c."name" AS "canteen"
+      SELECT o."pickupAt", o."id", o."status", o."totalPaise", o."paymentMethod", o."paymentStatus", o."paidAt", c."name" AS "canteen"
       FROM ${tx(schema)}."Order" AS o JOIN ${tx(schema)}."Canteen" AS c ON c."id" = o."canteenId"
       WHERE o."reference" = ${reference} AND o."customerId" = ${actorId}
       FOR SHARE OF o
@@ -72,6 +72,7 @@ export default async function OrderPage({ params, searchParams }: PageProps<"/or
         {order.status === "COLLECTED" && <Link href={`/orders/${reference}/review`}>Review order</Link>}
       </nav>
       <h1 className="text-4xl font-bold">Order {reference}</h1>
+      {order.pickupAt && <p className="font-semibold text-primary">Scheduled pickup · {formatOrderTime(order.pickupAt)}</p>}
       {version && active && <LiveUpdates endpoint={`/orders/${reference}/live`} initialVersion={version} />}
       {order.status === "READY" && (
         <Card className="sf-pickup sf-enter space-y-2 border-primary p-5" role="status">

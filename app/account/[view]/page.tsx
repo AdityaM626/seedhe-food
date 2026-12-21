@@ -1,26 +1,24 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Card } from "@/components/ui/card";
-import { forgotPassword, register, resendVerification, resetPassword, signIn, verify } from "../actions";
+import { forgotPassword, register, resetPassword, signIn } from "../actions";
 
 const titles = {
   "sign-in": "Sign in",
   register: "Create an account",
-  verify: "Verify your account",
   forgot: "Request a password reset",
   reset: "Set a new password",
 };
 
 const messages: Record<keyof typeof titles, Record<string, string>> = {
   "sign-in": {
-    invalid: "Sign-in failed. Check your credentials and account verification, or try again later.",
-    verified: "Email verified. You can now sign in.",
+    invalid: "Sign-in failed. Check your credentials, or try again later.",
+    registered: "Account created. You can now sign in.",
     reset: "Password updated. Sign in with your new password.",
   },
-  register: { invalid: "Enter your name, a permitted university email, and your student or staff ID." },
-  verify: {
-    sent: "If this account is eligible, a verification code has been sent.",
-    invalid: "The code is invalid or expired, or the password does not meet the length requirement.",
+  register: {
+    invalid: "Enter your name, a permitted university email, your student or staff ID, and a password of 12–128 characters.",
+    unavailable: "The account could not be created. If you already have an account, sign in or reset your password.",
   },
   forgot: {},
   reset: {
@@ -46,12 +44,9 @@ function PasswordField({ current = false }: { current?: boolean }) {
   );
 }
 
-function CodeField() {
-  return <label>Code<input className={input} required name="token" autoComplete="one-time-code" minLength={64} maxLength={64} /></label>;
-}
-
 export default async function AccountForm({ params, searchParams }: PageProps<"/account/[view]">) {
   const { view } = await params;
+  if (view === "verify") redirect("/account/register");
   if (!Object.hasOwn(titles, view)) notFound();
   const key = view as keyof typeof titles;
   const { status } = await searchParams;
@@ -70,13 +65,14 @@ export default async function AccountForm({ params, searchParams }: PageProps<"/
             Customers, Canteen Admins, and Super Admins sign in here. The dashboard opens automatically for your role.
           </p>
         )}
-        {localMail && key === "register" && (
+        {key === "register" && (
           <p className="mb-4 text-sm text-muted-foreground">
-            {demoDomain ? "For this preview, use an unused @seedhefood.test address and a made-up ID. " : ""}
-            Registration creates a customer account. Your verification code goes to the local mailbox.
+            {localMail && demoDomain
+              ? "For local testing, use an unused @seedhefood.test address and a made-up ID."
+              : "Use your CHRIST University email to create a customer account."}
           </p>
         )}
-        {localMail && (key === "verify" || key === "reset") && (
+        {localMail && key === "reset" && (
           <p className="mb-4 text-sm text-muted-foreground">
             Open the matching message in the project’s local mailbox (by default <code>.local-mail/</code>) and paste the full code from its <code>body</code> field.
           </p>
@@ -91,7 +87,6 @@ export default async function AccountForm({ params, searchParams }: PageProps<"/
             <nav aria-label="Account options" className="mt-6 flex flex-wrap gap-4">
               <Link className={link} href="/account/register">Create an account</Link>
               <Link className={link} href="/account/forgot">Forgot password?</Link>
-              <Link className={link} href="/account/verify">Verify email</Link>
             </nav>
           </>
         )}
@@ -100,7 +95,8 @@ export default async function AccountForm({ params, searchParams }: PageProps<"/
             <label>Name<input className={input} required name="name" autoComplete="name" maxLength={100} /></label>
             <EmailField />
             <label>Student or staff ID<input className={input} required name="universityId" maxLength={64} /></label>
-            <button className={button}>Send verification code</button>
+            <PasswordField />
+            <button className={button}>Create account</button>
           </form>
         )}
         {key === "forgot" && (
@@ -109,21 +105,12 @@ export default async function AccountForm({ params, searchParams }: PageProps<"/
             <button className={button}>Send reset code</button>
           </form>
         )}
-        {(key === "verify" || key === "reset") && (
-          <form className="grid gap-4" action={key === "verify" ? verify : resetPassword}>
-            <CodeField />
+        {key === "reset" && (
+          <form className="grid gap-4" action={resetPassword}>
+            <label>Reset code<input className={input} required name="token" autoComplete="one-time-code" minLength={64} maxLength={64} /></label>
             <PasswordField />
-            <button className={button}>{key === "verify" ? "Verify and set password" : "Save password"}</button>
+            <button className={button}>Save password</button>
           </form>
-        )}
-        {key === "verify" && (
-          <details className="mt-6">
-            <summary className={link}>Send another verification code</summary>
-            <form className="mt-4 grid gap-4" action={resendVerification}>
-              <EmailField />
-              <button className={button}>Resend code</button>
-            </form>
-          </details>
         )}
         {key !== "sign-in" && <Link href="/account/sign-in" className={`mt-6 inline-block ${link}`}>Back to sign in</Link>}
       </Card>

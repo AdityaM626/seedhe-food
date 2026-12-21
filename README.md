@@ -57,9 +57,9 @@ Open either canteen menu to filter by category or search by item name. Menu card
 
 Apply migrations and generate Prisma Client before starting the app. Set
 `AUTH_EMAIL_DOMAINS=seedhefood.test` and `AUTH_LOCAL_MAIL=1` in your local
-`.env`. Customer sign-up enforces the configured domains. Verification and
-password reset messages are written to the private, Git-ignored `.local-mail/`
-directory. Copy the code from the corresponding JSON message into the app.
+`.env`. Customer signup requires an allowed email domain and a password.
+Signup does not confirm mailbox ownership. Password reset messages are written
+to the private, Git-ignored `.local-mail/` directory in local mail mode.
 
 The local demo creates two customers, one admin per canteen, and one super
 admin if none exists. Existing accounts are preserved. The credentials for new
@@ -77,8 +77,36 @@ npm run auth:provision:local -- bootstrap-super-admin owner@seedhefood.test
 npm run auth:provision:local -- canteen-admin staff@seedhefood.test north-canteen
 ```
 
-The demo mail sink is local only. Real university email delivery, staff
-management screens, and super admin MFA are outside the local Sprint 2 demo.
+For real university email delivery, use the CHRIST domains in
+`.env.example`. The `*.christuniversity.in` entry accepts course subdomains.
+Set `AUTH_LOCAL_MAIL=0`, `AUTH_EMAIL_MODE=resend`, `AUTH_EMAIL_FROM` to an
+address on a sender domain verified in Resend, and `RESEND_API_KEY` to the
+sender credential. These settings apply to password recovery. University IDs
+and campus affiliation are self-reported during signup.
+
+## Gmail pilot for password recovery
+
+1. Choose a dedicated Gmail sender for SeedheFood. In [Google Cloud](https://console.cloud.google.com/), enable the Gmail API and set up the OAuth consent screen. If the app is in Testing, add the sender Gmail account as a test user.
+2. Create a Web application OAuth client. Add `https://developers.google.com/oauthplayground` as an authorized redirect URI.
+3. In the [OAuth Playground](https://developers.google.com/oauthplayground/), open settings, select **Use your own OAuth credentials**, and enter your client ID and secret. Authorize only `https://www.googleapis.com/auth/gmail.send` while signed in to the dedicated sender account. Exchange the authorization code for tokens and copy the refresh token.
+4. Set these values in the private `.env` file and restart the local server.
+
+```dotenv
+AUTH_LOCAL_MAIL=0
+AUTH_EMAIL_MODE=gmail
+AUTH_EMAIL_DOMAINS=christuniversity.in,*.christuniversity.in
+AUTH_EMAIL_FROM=your-dedicated-sender@gmail.com
+GMAIL_CLIENT_ID=your-oauth-client-id
+GMAIL_CLIENT_SECRET=your-oauth-client-secret
+GMAIL_REFRESH_TOKEN=your-refresh-token
+```
+
+Use the same sender address you authorized. Keep the client secret and refresh
+token in the ignored `.env` file. An External app in Google OAuth Testing
+typically gets refresh tokens that expire after seven days for Gmail scopes.
+For the pilot, start with one consenting tester who can check their CHRIST
+inbox and complete a password reset. A localhost preview can send real email, and testers
+can complete the web form on the machine running the preview.
 
 ## Staff catalog and platform administration
 

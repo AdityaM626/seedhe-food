@@ -12,7 +12,7 @@ import { pickupMaxAttempts } from "@/lib/pickup-code";
 import { bulkKitchenAction, setKitchenPause, staffOrderAction } from "./actions";
 
 type QueueOrder = {
-  reference: string; status: OrderStatus; createdAt: Date; statusAt: Date; totalPaise: number;
+  pickupAt: Date | null; reference: string; status: OrderStatus; createdAt: Date; statusAt: Date; totalPaise: number;
   paymentMethod: PaymentMethod; paymentStatus: OrderPaymentStatus; attempts: number | null; expired: boolean | null;
   items: { id: string; name: string; quantity: number }[];
 };
@@ -99,7 +99,7 @@ export default async function StaffOrdersPage({ params, searchParams }: PageProp
       SELECT "name", "status", "deactivatedAt" FROM ${tx(schema)}."Canteen" WHERE "id" = ${canteenId}
     `;
     const orders = await tx<QueueOrder[]>`
-      SELECT o."reference", o."status", o."createdAt", o."totalPaise", o."paymentMethod", o."paymentStatus", p."attempts",
+      SELECT o."pickupAt", o."reference", o."status", o."createdAt", o."totalPaise", o."paymentMethod", o."paymentStatus", p."attempts",
         p."expiresAt" <= statement_timestamp() AS "expired",
         (SELECT max(e."createdAt") FROM ${tx(schema)}."OrderStatusEvent" AS e WHERE e."orderId" = o."id") AS "statusAt",
         (SELECT jsonb_agg(jsonb_build_object('id', i."id", 'name', i."name", 'quantity', i."quantity") ORDER BY i."name", i."id")
@@ -109,7 +109,7 @@ export default async function StaffOrdersPage({ params, searchParams }: PageProp
         o."status" IN ('PENDING_APPROVAL', 'CONFIRMED', 'PREPARING', 'READY')
         OR (o."status" IN ('COLLECTED', 'UNCOLLECTED') AND o."createdAt" >= statement_timestamp() - interval '24 hours')
       )
-      ORDER BY o."createdAt", o."reference"
+      ORDER BY coalesce(o."pickupAt", o."createdAt" + interval '5 minutes'), o."reference"
     `;
     return { canteen, orders, version: await kitchenVersion(database) };
   });
@@ -152,6 +152,7 @@ export default async function StaffOrdersPage({ params, searchParams }: PageProp
                 <label key={order.reference} className="flex items-center gap-2">
                   <input type="checkbox" name="reference" value={order.reference} />
                   {order.reference} · {orderStatusLabel[order.status]}
+                  {order.pickupAt && <strong>Pickup · {formatOrderTime(order.pickupAt)}</strong>}
                 </label>
               ))}
             </fieldset>
@@ -173,6 +174,7 @@ export default async function StaffOrdersPage({ params, searchParams }: PageProp
                   <li key={order.reference}>
                     <Card className="h-full space-y-3 p-5">
                       <h3 className="text-xl font-semibold">Order {order.reference}</h3>
+                      {order.pickupAt && <p className="font-semibold text-primary">Scheduled pickup · {formatOrderTime(order.pickupAt)}</p>}
                       <p>{orderStatusLabel[order.status]} · {formatOrderTime(order.createdAt)}</p>
                       <OrderAge
                         createdAt={order.createdAt.getTime()}
